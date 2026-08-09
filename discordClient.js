@@ -49,7 +49,7 @@ async function deleteWelcomeMessage(discordId) {
 client.on('guildMemberAdd', async (member) => {
   if (member.guild.id !== GUILD_ID) return;
 
-  const authUrl = `${BASE_URL}/auth/discord`;
+  const authUrl = `${BASE_URL}`;
   let messageId = null;
 
   if (WELCOME_CHANNEL_ID) {
