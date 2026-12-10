@@ -1,6 +1,7 @@
 const express = require('express');
 const session = require('express-session');
 const path = require('path');
+const crypto = require('crypto');
 const db = require('./database');
 const { pickRandomQuestions, getQuestionsByIds } = require('./questions');
 
@@ -24,21 +25,53 @@ function createServer(discordActions) {
     QUIZ_QUESTION_COUNT = '3',
   } = process.env;
 
+  if (!SESSION_SECRET) {
+    throw new Error('SESSION_SECRET が設定されていません');
+  }
+
   const app = express();
   app.set('view engine', 'ejs');
   app.set('views', path.join(__dirname, 'views'));
-  app.use(express.urlencoded({ extended: true }));
+  app.disable('x-powered-by');
+  app.use(express.urlencoded({ extended: false, limit: '16kb' }));
   app.use(express.static(path.join(__dirname, 'public')));
   app.use(session({
-    secret: SESSION_SECRET || 'dev_secret_change_me',
+    secret: SESSION_SECRET,
     resave: false,
     saveUninitialized: false,
-    cookie: { maxAge: 1000 * 60 * 30 }, // 30分
+    cookie: {
+      maxAge: 1000 * 60 * 30, // 30分
+      httpOnly: true,
+      sameSite: 'lax',
+      // HTTPSで公開している場合のみ Secure を付ける（ローカル開発を壊さないため）
+      secure: typeof DISCORD_REDIRECT_URI === 'string'
+        && DISCORD_REDIRECT_URI.startsWith('https://'),
+    },
   }));
 
   function requireLogin(req, res, next) {
     if (!req.session.discordUser) {
       return res.redirect('/');
+    }
+    next();
+  }
+
+  function csrfToken(req) {
+    if (!req.session.csrfToken) {
+      req.session.csrfToken = crypto.randomBytes(32).toString('hex');
+    }
+    return req.session.csrfToken;
+  }
+
+  function verifyCsrf(req, res, next) {
+    const sent = req.body && req.body._csrf;
+    const expected = req.session.csrfToken;
+    const ok = typeof sent === 'string'
+      && typeof expected === 'string'
+      && sent.length === expected.length
+      && crypto.timingSafeEqual(Buffer.from(sent), Buffer.from(expected));
+    if (!ok) {
+      return res.status(403).send('不正なリクエストです。最初からやり直してください。');
     }
     next();
   }
@@ -50,12 +83,15 @@ function createServer(discordActions) {
 
   // ---- OAuth2: Discordへリダイレクト ----
   app.get('/auth/discord', (req, res) => {
+    const state = crypto.randomBytes(32).toString('hex');
+    req.session.oauthState = state;
     const params = new URLSearchParams({
       client_id: DISCORD_CLIENT_ID,
       redirect_uri: DISCORD_REDIRECT_URI,
       response_type: 'code',
       scope: 'identify',
       prompt: 'consent',
+      state,
     });
 
     const targetUrl = `https://discord.com/oauth2/authorize?${params.toString()}`;
@@ -65,8 +101,16 @@ function createServer(discordActions) {
 
   // ---- OAuth2: コールバック ----
   app.get('/auth/discord/callback', async (req, res) => {
-    const { code } = req.query;
-    if (!code) return res.status(400).send('認証コードがありません。最初からやり直してください。');
+    const { code, state } = req.query;
+    const expectedState = req.session.oauthState;
+    delete req.session.oauthState;
+    const stateOk = typeof state === 'string'
+      && typeof expectedState === 'string'
+      && state.length === expectedState.length
+      && crypto.timingSafeEqual(Buffer.from(state), Buffer.from(expectedState));
+    if (!code || !stateOk) {
+      return res.status(400).send('認証コードがありません。最初からやり直してください。');
+    }
 
     try {
       const tokenRes = await fetch('https://discord.com/api/oauth2/token', {
@@ -92,10 +136,24 @@ function createServer(discordActions) {
       const userRes = await fetch('https://discord.com/api/users/@me', {
         headers: { Authorization: `Bearer ${tokenData.access_token}` },
       });
+      if (!userRes.ok) {
+        console.error('[oauth] user fetch failed:', userRes.status);
+        return res.status(400).send('認証に失敗しました。もう一度お試しください。');
+      }
       const user = await userRes.json();
+      if (!user.id) {
+        return res.status(400).send('認証に失敗しました。もう一度お試しください。');
+      }
 
-      req.session.discordUser = { id: user.id, username: `${user.username}` };
-      res.redirect('/quiz');
+      // セッション固定対策: ログイン成立時にセッションIDを振り直す
+      req.session.regenerate((err) => {
+        if (err) {
+          console.error('[oauth] session regenerate failed:', err);
+          return res.status(500).send('認証中にエラーが発生しました。');
+        }
+        req.session.discordUser = { id: user.id, username: user.username };
+        res.redirect('/quiz');
+      });
     } catch (e) {
       console.error('[oauth] error:', e);
       res.status(500).send('認証中にエラーが発生しました。');
@@ -158,11 +216,12 @@ function createServer(discordActions) {
 
     res.render('quiz', {
       questions: questions.map((q) => ({ id: q.id, question: q.question, choices: q.choices })),
+      csrfToken: csrfToken(req),
     });
   });
 
   // ---- クイズ採点 ----
-  app.post('/quiz/submit', requireLogin, async (req, res) => {
+  app.post('/quiz/submit', requireLogin, verifyCsrf, async (req, res) => {
     const discordId = req.session.discordUser.id;
     const member = db.getMember(discordId);
     if (!member) return res.redirect('/quiz');
@@ -214,11 +273,11 @@ function createServer(discordActions) {
   // ---- Turnstile表示 ----
   app.get('/captcha', requireLogin, (req, res) => {
     if (!req.session.quizPassed) return res.redirect('/quiz');
-    res.render('captcha', { siteKey: TURNSTILE_SITE_KEY });
+    res.render('captcha', { siteKey: TURNSTILE_SITE_KEY, csrfToken: csrfToken(req) });
   });
 
   // ---- Turnstile検証 → ロール付与 ----
-  app.post('/captcha/verify', requireLogin, async (req, res) => {
+  app.post('/captcha/verify', requireLogin, verifyCsrf, async (req, res) => {
     if (!req.session.quizPassed) return res.redirect('/quiz');
 
     // 1. Cloudflare Turnstile から渡されるトークンを取得
@@ -226,6 +285,7 @@ function createServer(discordActions) {
     if (!token) {
       return res.render('captcha', {
         siteKey: TURNSTILE_SITE_KEY,
+        csrfToken: csrfToken(req),
         error: '認証チェックを完了してください。',
       });
     }
@@ -247,6 +307,7 @@ function createServer(discordActions) {
       if (!verifyData.success) {
         return res.render('captcha', {
           siteKey: TURNSTILE_SITE_KEY,
+          csrfToken: csrfToken(req),
           error: 'Turnstileの検証に失敗しました。もう一度お試しください。',
         });
       }
