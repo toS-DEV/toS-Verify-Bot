@@ -102,23 +102,43 @@ async function grantUnverifiedRole(discordId) {
 }
 
 /**
+ * 指定ユーザーのギルドメンバー状態を取得する。
+ * - ギルドメンバーでない場合: { isMember: false, ... } を返す
+ * - Discord APIエラー等で判定できない場合: 例外を投げる（呼び出し側で fail-closed に扱うこと）
+ */
+async function getMemberState(discordId) {
+  const guild = await client.guilds.fetch(GUILD_ID);
+  let member;
+  try {
+    member = await guild.members.fetch(discordId);
+  } catch (e) {
+    // 10007 = Unknown Member（ギルドにいない）
+    if (e && e.code === 10007) {
+      return { isMember: false, hasVerified: false, hasUnverified: false };
+    }
+    throw e;
+  }
+  return {
+    isMember: true,
+    hasVerified: member.roles.cache.has(VERIFIED_ROLE_ID),
+    hasUnverified: member.roles.cache.has(UNVERIFIED_ROLE_ID),
+  };
+}
+
+/**
  * 指定ユーザーが現在「非認証ロール」を持っているかどうか
  */
 async function hasUnverifiedRole(discordId) {
-  const guild = await client.guilds.fetch(GUILD_ID);
-  const member = await guild.members.fetch(discordId).catch(() => null);
-  if (!member) return false;
-  return member.roles.cache.has(UNVERIFIED_ROLE_ID);
+  const state = await getMemberState(discordId);
+  return state.hasUnverified;
 }
 
 /**
  * 指定ユーザーが現在「認証ロール」を持っているかどうか
  */
 async function hasVerifiedRole(discordId) {
-  const guild = await client.guilds.fetch(GUILD_ID);
-  const member = await guild.members.fetch(discordId).catch(() => null);
-  if (!member) return false;
-  return member.roles.cache.has(VERIFIED_ROLE_ID);
+  const state = await getMemberState(discordId);
+  return state.hasVerified;
 }
 
 /**
@@ -155,4 +175,5 @@ module.exports = {
   grantUnverifiedRole,
   hasUnverifiedRole,
   hasVerifiedRole,
+  getMemberState,
 };
