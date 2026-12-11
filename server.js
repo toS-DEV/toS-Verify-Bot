@@ -42,6 +42,12 @@ function createServer(discordActions) {
   }
 
   const app = express();
+  // Cloudflare Tunnel 経由ではブラウザ側が HTTPS でもオリジンへは HTTP で届く。
+  // trust proxy が無いと express-session が「安全な接続ではない」と判断して
+  // Secure cookie を一切送らず、OAuth の state 照合が必ず失敗する。
+  // あわせて req.ip がトンネル側IPに潰れず実クライアントIPになる
+  // （レート制限・Turnstile の remoteip が全員共有になる問題も解消）。
+  app.set('trust proxy', 1);
   app.set('view engine', 'ejs');
   app.set('views', path.join(__dirname, 'views'));
   app.disable('x-powered-by');
@@ -183,6 +189,11 @@ function createServer(discordActions) {
       && state.length === expectedState.length
       && crypto.timingSafeEqual(Buffer.from(state), Buffer.from(expectedState));
     if (!code || !stateOk) {
+      // 値は出さず、失敗の種類だけログに残す（切り分け用）
+      console.error('[oauth] callback rejected:',
+        !code ? 'code missing'
+          : typeof expectedState !== 'string' ? 'session state missing (cookie not kept?)'
+          : 'state mismatch');
       return res.status(400).send('認証コードがありません。最初からやり直してください。');
     }
 
