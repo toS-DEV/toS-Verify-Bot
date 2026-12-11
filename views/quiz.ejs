@@ -13,6 +13,7 @@
     <p class="muted">1問でも間違えるとクールタイムが発生します。3回連続で間違えると再挑戦にはサーバーへの再参加が必要になります。</p>
     <form method="POST" action="/quiz/submit">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <input type="hidden" name="_quizNonce" value="<%= quizNonce %>">
       <% questions.forEach(function(q, qi) { %>
         <div class="question">
           <p><%= qi + 1 %>. <%= q.question %></p>
