@@ -65,4 +65,31 @@ function getQuestionsByIds(ids) {
   return ids.map((id) => questions.find((q) => q.id === id)).filter(Boolean);
 }
 
-module.exports = { pickRandomQuestions, getQuestionsByIds };
+/**
+ * 選択肢をシャッフルする。
+ * 戻り値 order は「表示位置 -> 元の選択肢インデックス」の配列で、
+ * サーバー側（セッション）でのみ保持し、正解位置をクライアントに漏らさない。
+ */
+function shuffleChoices(question) {
+  const order = question.choices.map((_, i) => i);
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  return {
+    choices: order.map((i) => question.choices[i]),
+    order,
+  };
+}
+
+/**
+ * シャッフル後の表示位置で提出された回答が正解か判定する。
+ */
+function isCorrectAnswer(question, order, submittedPosition) {
+  if (!Array.isArray(order)) return false;
+  const pos = Number(submittedPosition);
+  if (!Number.isInteger(pos) || pos < 0 || pos >= order.length) return false;
+  return order[pos] === question.answerIndex;
+}
+
+module.exports = { pickRandomQuestions, getQuestionsByIds, shuffleChoices, isCorrectAnswer };
