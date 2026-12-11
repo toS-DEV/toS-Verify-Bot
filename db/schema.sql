@@ -9,3 +9,10 @@ CREATE TABLE IF NOT EXISTS members (
   assigned_questions TEXT,
   updated_at      INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS sessions (
+  sid        TEXT PRIMARY KEY,
+  data       TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions (expires_at);
