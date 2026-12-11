@@ -1,5 +1,5 @@
 require('dotenv').config();
-const { client, grantVerifiedRole, grantUnverifiedRole, hasUnverifiedRole, hasVerifiedRole } = require('./discordClient');
+const { client, grantVerifiedRole, grantUnverifiedRole, hasUnverifiedRole, hasVerifiedRole, getMemberState } = require('./discordClient');
 const createServer = require('./server');
 
 const PORT = process.env.PORT || 3000;
@@ -14,6 +14,7 @@ const app = createServer({
   grantUnverifiedRole,
   hasUnverifiedRole,
   hasVerifiedRole,
+  getMemberState,
 });
 
 app.listen(PORT, () => {
