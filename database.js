@@ -70,6 +70,30 @@ function deleteMember(discordId) {
   db.prepare(`DELETE FROM members WHERE discord_id = ?`).run(discordId);
 }
 
+// ---- セッションストア用 ----
+function getSession(sid) {
+  return db.prepare(`SELECT data, expires_at FROM sessions WHERE sid = ?`).get(sid);
+}
+
+function setSession(sid, data, expiresAt) {
+  db.prepare(`
+    INSERT INTO sessions (sid, data, expires_at) VALUES (?, ?, ?)
+    ON CONFLICT(sid) DO UPDATE SET data = excluded.data, expires_at = excluded.expires_at
+  `).run(sid, data, expiresAt);
+}
+
+function destroySession(sid) {
+  db.prepare(`DELETE FROM sessions WHERE sid = ?`).run(sid);
+}
+
+function touchSession(sid, expiresAt) {
+  db.prepare(`UPDATE sessions SET expires_at = ? WHERE sid = ?`).run(expiresAt, sid);
+}
+
+function deleteExpiredSessions(now) {
+  db.prepare(`DELETE FROM sessions WHERE expires_at <= ?`).run(now);
+}
+
 module.exports = {
   upsertJoin,
   getMember,
@@ -79,4 +103,9 @@ module.exports = {
   setCooldown,
   getPendingOlderThan,
   deleteMember,
+  getSession,
+  setSession,
+  destroySession,
+  touchSession,
+  deleteExpiredSessions,
 };
